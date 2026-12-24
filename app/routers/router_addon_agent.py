@@ -3,6 +3,7 @@ import io
 import json
 import re
 import shutil
+import stat
 import zipfile
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from app.addon_agent_loader import load_router
+from app.addon_agent_loader import apply_sql, load_router
 from app.core.deps import get_current_user, require_role
 from app.db import execute_write, fetch_all, fetch_one, _PH
 
@@ -20,6 +21,9 @@ _DEPLOYED = Path("addon-agents/deployed")
 _TEMPLATES = Path("addon-agents/_templates")
 _FRONT_DEPLOYED = Path("front/src/pages/addon/deployed")
 _MAX_SIZE = 10 * 1024 * 1024  # 10 MB
+_MAX_UNCOMPRESSED = 50 * 1024 * 1024  # 압축 해제 총량 50 MB (zip bomb 방지)
+_MAX_ENTRIES = 200
+_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
 _VALID_TYPES = {
     "app", "service", "tool-proxy", "rag", "reviewer", "execution", "hitl", "memory", "federation",
@@ -40,25 +44,21 @@ _TYPE_TEMPLATE = {
 }
 
 
-def _pg_to_sqlite(sql: str) -> str:
-    """PostgreSQL DDL → SQLite 호환 변환 (local SQLite 환경에서만 적용)."""
-    from app.core.config import settings
-    if not settings.database_url.startswith("sqlite"):
-        return sql
-    sql = re.sub(r"\bSERIAL\b", "INTEGER", sql, flags=re.IGNORECASE)
-    sql = re.sub(r"\bBOOLEAN\b", "INTEGER", sql, flags=re.IGNORECASE)
-    sql = re.sub(r"\bDEFAULT\s+NOW\s*\(\)", "DEFAULT CURRENT_TIMESTAMP", sql, flags=re.IGNORECASE)
-    sql = re.sub(r"\bDEFAULT\s+FALSE\b", "DEFAULT 0", sql, flags=re.IGNORECASE)
-    sql = re.sub(r"\bDEFAULT\s+TRUE\b", "DEFAULT 1", sql, flags=re.IGNORECASE)
-    sql = re.sub(r"\bVARCHAR\s*\(\s*\d+\s*\)", "TEXT", sql, flags=re.IGNORECASE)
-    return sql
-
-
 def _safe_extract(zf: zipfile.ZipFile, dest: Path) -> None:
-    """경로 탐색 공격 방지: '..' 또는 절대 경로 포함 항목 차단."""
-    for member in zf.namelist():
-        if ".." in member or member.startswith("/"):
-            raise ValueError(f"Unsafe path in ZIP: {member}")
+    """전체 항목 검증 후 해제: 항목 수·해제 총량 제한, 경로 탐색·심볼릭 링크 차단."""
+    members = zf.infolist()
+    if len(members) > _MAX_ENTRIES:
+        raise ValueError(f"ZIP 항목 수 초과 (최대 {_MAX_ENTRIES}개)")
+    # zipfile 은 선언된 file_size 까지만 읽으므로 선언값 합계로 해제 총량이 제한됨
+    if sum(m.file_size for m in members) > _MAX_UNCOMPRESSED:
+        raise ValueError(f"ZIP 압축 해제 크기 초과 (최대 {_MAX_UNCOMPRESSED // 1024 // 1024}MB)")
+    root = dest.resolve()
+    for m in members:
+        name = m.filename
+        if ".." in name or "\\" in name or name.startswith("/") or not (root / name).resolve().is_relative_to(root):
+            raise ValueError(f"Unsafe path in ZIP: {name}")
+        if stat.S_ISLNK(m.external_attr >> 16):
+            raise ValueError(f"Symbolic link in ZIP: {name}")
     zf.extractall(dest)
 
 
@@ -273,11 +273,17 @@ async def upload_addon(
     if not file.filename or not file.filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="ZIP 파일만 허용됩니다")
 
-    raw = await file.read()
+    zip_stem = Path(file.filename).stem       # e.g. "ExampleAddon"
+    if not _NAME_RE.fullmatch(zip_stem):
+        raise HTTPException(
+            status_code=400,
+            detail="ZIP 파일명은 영문자로 시작하고 영문·숫자·_·- 만 사용할 수 있습니다",
+        )
+
+    raw = await file.read(_MAX_SIZE + 1)
     if len(raw) > _MAX_SIZE:
         raise HTTPException(status_code=400, detail="ZIP 최대 크기 10MB 초과")
 
-    zip_stem = Path(file.filename).stem       # e.g. "ExampleAddon"
     agent_key = zip_stem.lower()              # e.g. "exampleaddon"
     agent_name = zip_stem
 
@@ -290,58 +296,55 @@ async def upload_addon(
             detail=f"'{agent_key}' already exists. Use force=true to overwrite.",
         )
 
+    # 임시 디렉터리에 풀어 검증한 뒤 교체한다 — 실패한 업로드가 deployed/ 에 남거나 기존 배포를 덮지 않도록
     dest = _DEPLOYED / agent_key
-    dest.mkdir(parents=True, exist_ok=True)
-
+    staging = _DEPLOYED / f".upload-{agent_key}"
+    backup = _DEPLOYED / f".backup-{agent_key}"
+    shutil.rmtree(staging, ignore_errors=True)
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-            _safe_extract(zf, dest)
+            _safe_extract(zf, staging)
+        has_app = (staging / f"{zip_stem}-app.py").exists()
+        has_front = (staging / f"{zip_stem}-front.tsx").exists()
+        if not has_app and not has_front:
+            raise ValueError(f"{zip_stem}-app.py 또는 {zip_stem}-front.tsx 중 하나가 ZIP에 있어야 합니다")
+        shutil.rmtree(backup, ignore_errors=True)
+        if dest.exists():
+            dest.rename(backup)
+        staging.rename(dest)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError):  # 손상·미지원 압축·암호화
         raise HTTPException(status_code=400, detail="유효하지 않은 ZIP 파일")
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
     app_file = dest / f"{zip_stem}-app.py"
-    front_file = dest / f"{zip_stem}-front.tsx"
-    has_app = app_file.exists()
-    has_front = front_file.exists()
 
-    if not has_app and not has_front:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{zip_stem}-app.py 또는 {zip_stem}-front.tsx 중 하나가 ZIP에 있어야 합니다",
-        )
+    # 라우터 핫 로드 (app.py 있을 때만) — 실패 시 이전 배포 파일 복원, SQL·프론트는 적용하지 않음
+    api_prefix = f"/api/addon/{agent_key}"
+    if has_app and not load_router(agent_key, str(app_file), api_prefix):
+        shutil.rmtree(dest, ignore_errors=True)
+        if backup.exists():
+            backup.rename(dest)
+        raise HTTPException(status_code=500, detail="라우터 로드 실패 — app.py 문법 오류 확인")
+    shutil.rmtree(backup, ignore_errors=True)
 
     # Front TSX → front/src/pages/addon/deployed/{agent_key}.tsx
     if has_front:
         _FRONT_DEPLOYED.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(front_file, _FRONT_DEPLOYED / f"{agent_key}.tsx")
+        shutil.copy2(dest / f"{zip_stem}-front.tsx", _FRONT_DEPLOYED / f"{agent_key}.tsx")
 
     # SQL 실행 (있으면)
     sql_file = dest / f"{zip_stem}-sql.sql"
     sql_path_val = str(sql_file) if sql_file.exists() else ""
-    if sql_file.exists():
-        sql_text = sql_file.read_text(encoding="utf-8")
-        for stmt in sql_text.split(";"):
-            stmt = _pg_to_sqlite(stmt.strip())
-            if stmt:
-                try:
-                    await execute_write(stmt)
-                except Exception:
-                    pass  # IF NOT EXISTS 등 기존 객체 충돌 무시
+    if sql_path_val:
+        await apply_sql(sql_path_val)
 
     # meta.json 파싱 (F22)
     meta = _parse_meta_json(dest, zip_stem)
     agent_type = meta.get("agent_type", "app")
     meta_json_val = json.dumps(meta, ensure_ascii=False)
-
-    # 라우터 핫 로드 (app.py 있을 때만)
-    api_prefix = f"/api/addon/{agent_key}"
-    ok = False
-    if has_app:
-        ok = load_router(agent_key, str(app_file), api_prefix)
-        if not ok:
-            raise HTTPException(status_code=500, detail="라우터 로드 실패 — app.py 문법 오류 확인")
 
     # DB 등록
     router_path = str(app_file) if has_app else ""

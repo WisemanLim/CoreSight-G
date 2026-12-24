@@ -46,11 +46,11 @@
 | log-generator | `python:3.12-alpine` | — | `scripts/mock_log_generator.py` (로컬 개발용 syslog/dmesg/BMC 로그) |
 | jaeger | `jaegertracing/all-in-one:1.62.0` | 16686 UI / 4318 OTLP | 트레이스 수집·조회. 계측: `OTEL_ENABLED=true` (`app/core/tracing.py`) |
 
-- **알림 webhook 토큰**: `deploy/alertmanager/alertmanager.yml` 의 `credentials` 와 `.env.*` 의
-  `ALERT_WEBHOOK_TOKEN` 이 일치해야 함 (기본 `coresight-webhook-token`, 운영 시 변경).
+- **알림 webhook 토큰**: `.env.*` 의 `ALERT_WEBHOOK_TOKEN` 하나로 백엔드와 Alertmanager 에 함께 적용됨
+  (compose `configs` 로 주입, Docker Compose 2.23.1+). 기본값 `coresight-webhook-token` 은 `ENV=local`/`dev` 에서만 기동 가능.
 - **local 모드 주의**: Alertmanager 컨테이너 → 호스트 pm2 백엔드 전달은 `host.docker.internal` 사용
   (compose 에 `extra_hosts` 적용됨). dev+ (api 컨테이너) 는 url 을 `http://api:8000/api/alerts/webhook` 로 교체.
-- **이상 시나리오 재현**: `MOCK_ANOMALY=1 docker compose --env-file .env.local up -d --force-recreate gpu-mock-exporter`
+- **이상 시나리오 재현**: `MOCK_ANOMALY=1 ENV=local docker compose --env-file .env.local up -d --force-recreate gpu-mock-exporter`
   → GPU3 과열·XID·ECC·RAID 알람 발화.
 - **운영 전환**: `gpu-mock-exporter` 제거 후 실제 DCGM Exporter(9400)/node_exporter/ipmi_exporter 를
   `deploy/prometheus/prometheus.yml` scrape 대상으로 등록.
@@ -157,8 +157,14 @@ make dev-fe   # 터미널 2
 | `ORCHESTRATOR_MODEL` | `claude-sonnet-4-6` | Orchestrator LLM |
 | `DOMAIN_AGENT_MODEL` | `claude-haiku-4-5-20251001` | Domain Agent LLM |
 | `OLLAMA_MODEL` | `llama3.2` | Ollama 폴백 모델 |
-| `JWT_SECRET_KEY` | `change-me` | JWT 서명 키 (운영 시 변경 필수) |
+| `JWT_SECRET_KEY` | `change-me-in-production` | JWT 서명 키 — `ENV` 가 `local`/`dev` 가 아니면 예시 값으로는 기동 실패 |
 | `MCP_HOST` | _(자동)_ | MCP URL 노출 호스트 IP/도메인 (Docker 환경 필수) |
+
+- `DEFAULT_ADMIN_PASSWORD`: `ENV` 가 `local`/`dev` 가 아니면 예시 값으로는 관리자 계정을 만들지 않고 기동 실패 (이미 계정이 있으면 영향 없음)
+- `POSTGRES_PASSWORD`: compose 사용 시 필수. staging/prod 기동은 빈 값·`app`·`CHANGE_ME` 를 거부 (`scripts/check_prod_env.sh`)
+- `LOGIN_MAX_FAILURES`(10)·`LOGIN_FAILURE_WINDOW_SEC`(300): 같은 IP+계정의 로그인 실패가 넘으면 429
+- `BIND_HOST`(127.0.0.1): DB·Redis 등 인프라 포트를 여는 호스트 주소. 다른 머신에서 접속해야 하면 변경
+- `docker compose` 를 직접 실행할 때는 `ENV=<env>` 지정 필수 (`make` 타겟은 자동 지정)
 
 전체 목록: `.env.example` 참조
 
@@ -412,9 +418,10 @@ curl -X POST http://localhost:8100/api/auth/logout -H "Authorization: Bearer $TO
 | `/api/settings/{key}` | PUT | 설정 변경 | admin+ |
 | `/api/settings/test-llm` | POST | LLM 연결 테스트 | Bearer |
 | `/api/setup/status` | GET | Setup Wizard 상태 | 없음 |
-| `/api/setup/supervisor` | POST | 최초 Supervisor 생성 | 없음 |
-| `/api/setup/llm-provider` | PUT | LLM 설정 저장 | 없음 |
-| `/api/setup/complete` | POST | Setup 완료 마킹 | 없음 |
+| `/api/setup/supervisor` | POST | 최초 Supervisor 생성 | 없음 (최초 1회) |
+| `/api/setup/llm-provider` | PUT | LLM 설정 저장 | admin+ |
+| `/api/setup/admin` · `/api/setup/user` | POST | 계정 추가 (선택 단계) | admin+ |
+| `/api/setup/complete` | POST | Setup 완료 마킹 | admin+ |
 | `/api/agent-config/` | GET | Agent 설정 목록 | Bearer |
 | `/api/agent-config/{key}` | GET/PATCH | Agent 설정 조회·변경 | Bearer/admin+ |
 | `/api/addon-agents/` | GET | Addon 목록 | Bearer |
@@ -433,9 +440,9 @@ curl -X POST http://localhost:8100/api/auth/logout -H "Authorization: Bearer $TO
 | `/a2a/tasks/{id}` | GET | A2A Task SSE 스트림 | Bearer |
 | `/a2a/tasks/{id}/result` | GET | A2A Task 결과 | Bearer |
 | `/mcp` | POST | MCP JSON-RPC 2.0 (통합) | Bearer |
-| `/mcp/guide` | GET | MCP 가이드 + 클라이언트 설정 | 없음 |
+| `/mcp/guide` | GET | MCP 가이드 + 클라이언트 설정 | Bearer |
 | `/mcp/{agent_key}` | POST | MCP JSON-RPC 2.0 (에이전트별) | Bearer |
-| `/mcp/{agent_key}/guide` | GET | 에이전트별 MCP 가이드 | 없음 |
+| `/mcp/{agent_key}/guide` | GET | 에이전트별 MCP 가이드 | Bearer |
 | `/api/mcp-configs/` | GET | MCP 설정 목록 | Bearer |
 | `/api/mcp-configs/{key}` | GET | MCP 설정 조회 | Bearer |
 | `/api/mcp-configs/{key}` | PUT | MCP 설정 등록/수정 (upsert) | admin+ |
@@ -601,7 +608,7 @@ curl http://localhost:8100/api/mcp-configs/{agent_key}/status \
   -H "Authorization: Bearer $TOKEN"
 
 # 에이전트별 MCP 가이드 (상태, tool 목록, 클라이언트 설정 스니펫)
-curl http://localhost:8100/mcp/{agent_key}/guide
+curl http://localhost:8100/mcp/{agent_key}/guide -H "Authorization: Bearer $TOKEN"
 
 # MCP 핸드셰이크 → tool 목록 조회
 curl -X POST http://localhost:8100/mcp/{agent_key} \
@@ -617,7 +624,7 @@ curl -X POST http://localhost:8100/mcp/{agent_key} \
   "mcpServers": {
     "{agent_key}": {
       "command": "npx",
-      "args": ["mcp-remote", "http://localhost:8100/mcp/{agent_key}"]
+      "args": ["mcp-remote", "http://localhost:8100/mcp/{agent_key}", "--header", "Authorization: Bearer <TOKEN>"]
     }
   }
 }

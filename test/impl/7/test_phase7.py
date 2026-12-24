@@ -62,7 +62,7 @@ async def test_mcp_guide_has_server_host(client: AsyncClient, token: str):
         json={"port": 20001},
         headers={"Authorization": f"Bearer {token}"},
     )
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert "server_host" in data, "server_host 필드 누락"
@@ -80,7 +80,7 @@ async def test_mcp_guide_proxy_url_format(client: AsyncClient, token: str):
         json={"port": 20001},
         headers={"Authorization": f"Bearer {token}"},
     )
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     server_host = data["server_host"]
@@ -92,9 +92,9 @@ async def test_mcp_guide_proxy_url_format(client: AsyncClient, token: str):
 # ── TC-7-03: proxy_port 없을 때 guide가 자동 할당 후 http://{server_host}:{port}/mcp ──
 
 @pytest.mark.asyncio
-async def test_mcp_guide_no_proxy_url_format(client: AsyncClient):
+async def test_mcp_guide_no_proxy_url_format(client: AsyncClient, token: str):
     """proxy_port 미설정 → guide 자동 할당 후 http://{server_host}:{port}/mcp 반환."""
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     server_host = data["server_host"]
@@ -106,9 +106,9 @@ async def test_mcp_guide_no_proxy_url_format(client: AsyncClient):
 # ── TC-7-04: server_host는 유효한 IP 또는 hostname ────────────────────────────
 
 @pytest.mark.asyncio
-async def test_mcp_guide_server_host_valid(client: AsyncClient):
+async def test_mcp_guide_server_host_valid(client: AsyncClient, token: str):
     """server_host는 빈값이 아니며 유효한 IP/hostname 형식."""
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     sh = data.get("server_host", "")
@@ -129,7 +129,7 @@ async def test_mcp_guide_proxy_url_no_localhost_when_real_ip(client: AsyncClient
         json={"port": 20001},
         headers={"Authorization": f"Bearer {token}"},
     )
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     sh = data["server_host"]
@@ -149,7 +149,7 @@ async def test_mcp_guide_proxy_port_regression(client: AsyncClient, token: str):
         json={"port": 20001},
         headers={"Authorization": f"Bearer {token}"},
     )
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["proxy_port"] == 20001
@@ -160,9 +160,9 @@ async def test_mcp_guide_proxy_port_regression(client: AsyncClient, token: str):
 # ── TC-7-07: proxy_port 미설정 시 auto-assign → proxy URL 형식 반환 ─────────────
 
 @pytest.mark.asyncio
-async def test_mcp_guide_no_proxy_regression(client: AsyncClient):
+async def test_mcp_guide_no_proxy_regression(client: AsyncClient, token: str):
     """proxy_port 미설정 시 guide auto-assign → proxy URL (TC-6-10 행동 업데이트)."""
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["proxy_port"] is not None

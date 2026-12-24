@@ -113,7 +113,7 @@ async def test_t2_create_supervisor_duplicate(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_t3_llm_provider(client: AsyncClient):
+async def test_t3_llm_provider(client: AsyncClient, admin_token: str):
     """T3: LLM Provider 설정 저장 → 200."""
     resp = await client.put("/api/setup/llm-provider", json={
         "orchestrator_model": "claude-sonnet-4-6",
@@ -121,23 +121,23 @@ async def test_t3_llm_provider(client: AsyncClient):
         "ollama_base_url": "http://localhost:11434",
         "ollama_model": "llama3.2",
         "fallback_enabled": True,
-    })
+    }, headers={"Authorization": f"Bearer {admin_token}"})
     assert resp.status_code == 200
     assert "saved" in resp.json()["message"]
 
 
 @pytest.mark.asyncio
-async def test_t4_setup_complete(client: AsyncClient):
+async def test_t4_setup_complete(client: AsyncClient, admin_token: str):
     """T4: Setup 완료 마킹 → 200."""
-    resp = await client.post("/api/setup/complete")
+    resp = await client.post("/api/setup/complete", headers={"Authorization": f"Bearer {admin_token}"})
     assert resp.status_code == 200
     assert resp.json().get("setup_completed") is True
 
 
 @pytest.mark.asyncio
-async def test_t5_setup_status_after_complete(client: AsyncClient):
+async def test_t5_setup_status_after_complete(client: AsyncClient, admin_token: str):
     """T5: complete 후 status → completed=true."""
-    await client.post("/api/setup/complete")
+    await client.post("/api/setup/complete", headers={"Authorization": f"Bearer {admin_token}"})
     resp = await client.get("/api/setup/status")
     assert resp.status_code == 200
     assert resp.json()["completed"] is True

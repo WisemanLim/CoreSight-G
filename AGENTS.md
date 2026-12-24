@@ -17,7 +17,7 @@ wise-dev-standard / python-fastapi × ict-saas
 | Frontend | Vite + React 19 + TypeScript 5.8 + Tailwind v4 · react-router v7 |
 | DB | SQLite (local) / PostgreSQL 17 (dev+) + Redis 7.4 |
 | LLM | Anthropic SDK (primary) · Ollama REST (fallback) |
-| Auth | JWT (python-jose) + bcrypt (passlib) |
+| Auth | JWT (PyJWT) + bcrypt (passlib) |
 | AI 구조 | Orchestrator (sonnet) + BaseAgent (haiku) + Addon Hot-deploy |
 
 ## [CUSTOMIZE] 포인트

@@ -16,10 +16,13 @@ import re
 import socket
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
+
+from app.core.deps import get_current_user
 
 logger = logging.getLogger("uvicorn.error")
-router = APIRouter(tags=["mcp"])
+# 모든 /mcp 엔드포인트는 Bearer 토큰 필수
+router = APIRouter(tags=["mcp"], dependencies=[Depends(get_current_user)])
 
 
 def _get_server_host() -> str:
@@ -129,18 +132,19 @@ async def _exec_addon_tool(tool: dict, input_args: dict, auth_header: str) -> st
 
 
 def _client_configs(agent_key: str, mcp_url: str) -> dict:
+    server = {"type": "http", "url": mcp_url, "headers": {"Authorization": "Bearer <TOKEN>"}}
     return {
         "claude_desktop": {
             "description": "~/.config/claude/claude_desktop_config.json 에 추가",
-            "config": {"mcpServers": {agent_key: {"type": "http", "url": mcp_url}}},
+            "config": {"mcpServers": {agent_key: server}},
         },
         "cursor": {
             "description": ".cursor/mcp.json 에 추가",
-            "config": {"mcpServers": {agent_key: {"type": "http", "url": mcp_url}}},
+            "config": {"mcpServers": {agent_key: server}},
         },
         "vscode_continue": {
             "description": ".continue/config.json mcp 섹션에 추가",
-            "config": {"name": agent_key, "transport": {"type": "http", "url": mcp_url}},
+            "config": {"name": agent_key, "transport": server},
         },
     }
 

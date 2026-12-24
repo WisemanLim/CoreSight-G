@@ -15,6 +15,7 @@ logger = logging.getLogger("uvicorn.error")
 _app: FastAPI | None = None
 _DEPLOYED_DIR = Path("addon-agents/deployed")
 _active_prefixes: set[str] = set()  # /api/addon/{key} — 활성 라우트 추적
+_routes: dict[str, list] = {}  # prefix → include_router 가 추가한 라우트 객체 (재배포 시 제거용)
 
 
 def _pg_to_sqlite(sql: str) -> str:
@@ -31,6 +32,22 @@ def _pg_to_sqlite(sql: str) -> str:
     return sql
 
 
+def split_sql(text: str) -> list[str]:
+    """SQL 을 문장 단위로 분리 — 문자열·식별자·주석·$tag$ 본문 안의 `;` 는 무시."""
+    token = re.compile(
+        r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/|(\$\w*\$).*?\1|;",
+        re.DOTALL,
+    )
+    stmts, start = [], 0
+    for m in token.finditer(text):
+        if m.group() == ";":
+            stmts.append(text[start:m.start()])
+            start = m.end()
+    stmts.append(text[start:])
+    # 주석만 남은 조각은 제외
+    return [s.strip() for s in stmts if re.sub(r"--[^\n]*|/\*.*?\*/", "", s, flags=re.DOTALL).strip()]
+
+
 async def apply_sql(sql_path: str) -> None:
     """addon SQL 파일 실행 (CREATE TABLE IF NOT EXISTS — 멱등)."""
     from app.db import execute_write
@@ -39,13 +56,11 @@ async def apply_sql(sql_path: str) -> None:
         logger.warning("[addon_loader] sql_path 없음: %s", sql_path)
         return
     sql_text = path.read_text(encoding="utf-8")
-    for stmt in sql_text.split(";"):
-        stmt = _pg_to_sqlite(stmt.strip())
-        if stmt:
-            try:
-                await execute_write(stmt)
-            except Exception:
-                pass  # IF NOT EXISTS 충돌 무시
+    for stmt in split_sql(sql_text):
+        try:
+            await execute_write(_pg_to_sqlite(stmt))
+        except Exception as exc:  # noqa: BLE001 — 기존 객체 충돌 등은 배포를 막지 않되 기록한다
+            logger.warning("[addon_loader] SQL 실패 %s: %s — %.80s", sql_path, exc, stmt)
     logger.info("[addon_loader] sql applied: %s", sql_path)
 
 
@@ -70,6 +85,15 @@ async def _load_all_from_disk() -> None:
     logger.info("[addon_loader] restored %d/%d addon(s) from DB", count, len(rows))
 
 
+def _remove_routes(api_prefix: str) -> None:
+    """이전 배포분의 라우트 제거 — 남아 있으면 옛 핸들러가 먼저 매칭된다."""
+    old = {id(r) for r in _routes.pop(api_prefix, [])}
+    if _app is None or not old:
+        return
+    _app.router.routes[:] = [r for r in _app.router.routes if id(r) not in old]
+    _app.openapi_schema = None  # 스키마 캐시 무효화
+
+
 def load_router(agent_key: str, router_path: str, api_prefix: str) -> bool:
     """ZIP 배포 후 라우터 파일을 런타임에 등록."""
     if _app is None:
@@ -87,7 +111,10 @@ def load_router(agent_key: str, router_path: str, api_prefix: str) -> bool:
         router = getattr(module, "router", None)
         if router is None:
             raise AttributeError(f"{router_path} 에 'router' 변수 없음")
+        _remove_routes(api_prefix)
+        before = {id(r) for r in _app.router.routes}
         _app.include_router(router, prefix=api_prefix)
+        _routes[api_prefix] = [r for r in _app.router.routes if id(r) not in before]
         _active_prefixes.add(api_prefix)
         logger.info("[addon_loader] loaded %s → %s", agent_key, api_prefix)
         return True
@@ -97,9 +124,10 @@ def load_router(agent_key: str, router_path: str, api_prefix: str) -> bool:
 
 
 def unload_router(agent_key: str, api_prefix: str) -> None:
-    """활성 prefix 제거 — FastAPI 라우트는 런타임 삭제 불가, 미들웨어로 차단."""
+    """활성 prefix 와 라우트 제거."""
     _active_prefixes.discard(api_prefix)
-    logger.info("[addon_loader] unloaded %s (prefix blocked)", agent_key)
+    _remove_routes(api_prefix)
+    logger.info("[addon_loader] unloaded %s", agent_key)
 
 
 def is_active_prefix(request_path: str) -> bool:

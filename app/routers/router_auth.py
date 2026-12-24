@@ -3,10 +3,11 @@
 참조: SmartHaccp-MultiAgent app/routers/router_auth.py
 """
 import pyotp
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
+from app.core import login_guard
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -14,7 +15,7 @@ from app.core.security import (
     verify_password,
     verify_token,
 )
-from app.db import execute_write, fetch_one, _PH
+from app.db import execute_write, fetch_one, save_revoked_token, _PH
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -51,13 +52,17 @@ class TotpCodeRequest(BaseModel):
 # ── 로그인 / 로그아웃 ──────────────────────────────────────────────────────────
 
 @router.post("/login", response_model=TokenResponse)
-async def login(req: LoginRequest):
+async def login(req: LoginRequest, request: Request):
+    client = (request.client.host if request.client else "", req.user_id)
+    if login_guard.is_blocked(client):
+        raise HTTPException(status_code=429, detail="로그인 실패가 반복되어 잠시 차단되었습니다. 나중에 다시 시도하세요")
     user = await fetch_one(
         f"SELECT user_id, username, password, role, status, totp_secret, totp_enabled "
         f"FROM tbl_users WHERE user_id = {_PH}",
         (req.user_id,),
     )
     if not user or not verify_password(req.password, user["password"]):
+        login_guard.record_failure(client)
         raise HTTPException(status_code=401, detail="아이디 또는 비밀번호가 올바르지 않습니다")
     if user.get("status") != "active":
         raise HTTPException(status_code=403, detail="비활성화된 계정입니다")
@@ -67,8 +72,10 @@ async def login(req: LoginRequest):
         if not req.totp:
             raise HTTPException(status_code=401, detail="totp_required")
         if not pyotp.TOTP(user["totp_secret"]).verify(req.totp, valid_window=1):
+            login_guard.record_failure(client)
             raise HTTPException(status_code=401, detail="TOTP 코드가 올바르지 않습니다")
 
+    login_guard.clear(client)
     username = user.get("username") or user["user_id"]
     token = create_access_token({
         "sub": user["user_id"],
@@ -85,7 +92,9 @@ async def login(req: LoginRequest):
 
 @router.post("/logout")
 async def logout(creds: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
-    revoke_token(creds.credentials)
+    revoked = revoke_token(creds.credentials)
+    if revoked:
+        await save_revoked_token(*revoked)
     return {"message": "로그아웃 완료"}
 
 

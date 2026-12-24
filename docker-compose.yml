@@ -8,13 +8,13 @@
 services:
   # ── 인프라 (profiles 없음 → make up 시 항상 기동) ─────────────────────────
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 필요 — .env.* 에 설정}
       POSTGRES_DB: ${POSTGRES_DB:-app_db}
       TZ: Asia/Seoul
-    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./sql/pg:/docker-entrypoint-initdb.d
@@ -25,14 +25,14 @@ services:
       retries: 5
 
   redis:
-    image: redis:7.4-alpine
-    ports: ["${REDIS_PORT:-6379}:6379"]
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_PORT:-6379}:6379"]
 
   # Ollama — 로컬 LLM 폴백 (Claude API 장애 시 자동 전환, F3)
   # 포트: OLLAMA_PORT (기본 11434). 네이티브 Ollama 실행 중이면 make *-all 이 자동 스킵
   ollama:
-    image: ollama/ollama:latest
-    ports: ["${OLLAMA_PORT:-11434}:11434"]
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+    ports: ["${BIND_HOST:-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"]
     volumes:
       - ollama-data:/root/.ollama
     environment:
@@ -47,8 +47,8 @@ services:
   # ── 관측 데이터 계층 (PRD §3 P0 — 메트릭 수집) ────────────────────────────
   # Prometheus — GPU/HW 메트릭 TSDB + 알람 규칙 평가
   prometheus:
-    image: prom/prometheus:v3.9.1
-    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+    image: prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
+    ports: ["${BIND_HOST:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"]
     volumes:
       - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./deploy/prometheus/rules:/etc/prometheus/rules:ro
@@ -61,26 +61,29 @@ services:
 
   # Alertmanager — 알람 라우팅·중복제거 → 백엔드 webhook (PRD §3 P0 알림 채널)
   alertmanager:
-    image: prom/alertmanager:v0.28.1
-    ports: ["${ALERTMANAGER_PORT:-9093}:9093"]
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    ports: ["${BIND_HOST:-127.0.0.1}:${ALERTMANAGER_PORT:-9093}:9093"]
     volumes:
       - ./deploy/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    configs:
+      - source: alert_webhook_token
+        target: /etc/alertmanager/webhook_token
     extra_hosts:
       - "host.docker.internal:host-gateway"   # local: 호스트 pm2 백엔드로 webhook 전달
 
   # Jaeger — 트레이스 수집·조회 (PRD §3 P1, OTLP). 자체 수집 파이프라인 관측용
   jaeger:
-    image: jaegertracing/all-in-one:1.62.0
+    image: jaegertracing/all-in-one:1.62.0@sha256:836e9b69c88afbedf7683ea7162e179de63b1f981662e83f5ebb68badadc710f
     ports:
-      - "${JAEGER_UI_PORT:-16686}:16686"   # UI + HTTP API
-      - "${OTLP_HTTP_PORT:-4318}:4318"     # OTLP http 수신
+      - "${BIND_HOST:-127.0.0.1}:${JAEGER_UI_PORT:-16686}:16686"   # UI + HTTP API
+      - "${BIND_HOST:-127.0.0.1}:${OTLP_HTTP_PORT:-4318}:4318"     # OTLP http 수신
     environment:
       - COLLECTOR_OTLP_ENABLED=true
 
   # Loki — 로그 수집·검색 (PRD §3 P1). 운영: Promtail/Alloy 가 실 노드 로그 수집
   loki:
-    image: grafana/loki:3.4.2
-    ports: ["${LOKI_PORT:-3100}:3100"]
+    image: grafana/loki:3.4.2@sha256:58a6c186ce78ba04d58bfe2a927eff296ba733a430df09645d56cdc158f3ba08
+    ports: ["${BIND_HOST:-127.0.0.1}:${LOKI_PORT:-3100}:3100"]
     volumes:
       - ./deploy/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
       - loki-data:/loki
@@ -88,7 +91,7 @@ services:
 
   # Mock 로그 생성기 — 로컬 개발용 (syslog/dmesg/BMC 스타일 로그를 Loki 로 push)
   log-generator:
-    image: python:3.12-alpine
+    image: python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
     volumes:
       - ./scripts/mock_log_generator.py:/generator.py:ro
     command: ["python", "/generator.py"]
@@ -101,13 +104,13 @@ services:
   # Mock GPU/HW exporter — 로컬 개발용 (실 GPU 없는 환경, DCGM 메트릭 시뮬레이션)
   # 운영: 이 서비스 제거 후 실제 DCGM Exporter / node_exporter 를 prometheus.yml 에 등록
   gpu-mock-exporter:
-    image: python:3.12-alpine
+    image: python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
     volumes:
       - ./scripts/mock_gpu_exporter.py:/exporter.py:ro
     command: ["python", "/exporter.py"]
     environment:
       - MOCK_ANOMALY=${MOCK_ANOMALY:-0}
-    ports: ["${MOCK_EXPORTER_PORT:-9400}:9400"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MOCK_EXPORTER_PORT:-9400}:9400"]
 
   # ── 앱 서비스 (profiles:[app] → make up 에서 제외, make build/dev 로 기동) ─
   api:
@@ -115,10 +118,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    env_file: [".env.${ENV:-dev}"]
+    env_file: [".env.${ENV:?ENV 필요 — local|dev|staging|prod}"]
     environment:
       # 컨테이너 내부 서비스 주소 — 호스트 포트 매핑과 무관하게 내부 포트 사용
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app_db}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 필요 — .env.* 에 설정}@postgres:5432/${POSTGRES_DB:-app_db}
       - REDIS_URL=redis://redis:6379
       - OLLAMA_BASE_URL=http://ollama:11434
       - PROMETHEUS_URL=http://prometheus:9090
@@ -151,3 +154,8 @@ volumes:
   ollama-data:
   prometheus-data:
   loki-data:
+
+# webhook Bearer 토큰 — 백엔드와 같은 ALERT_WEBHOOK_TOKEN 사용 (configs.content: Compose v2.23.1+)
+configs:
+  alert_webhook_token:
+    content: "${ALERT_WEBHOOK_TOKEN:-coresight-webhook-token}"

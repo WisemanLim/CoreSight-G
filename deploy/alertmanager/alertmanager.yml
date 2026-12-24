@@ -20,4 +20,4 @@ receivers:
         http_config:
           authorization:
             type: Bearer
-            credentials: coresight-webhook-token   # ALERT_WEBHOOK_TOKEN 과 일치 (운영 시 변경)
+            credentials_file: /etc/alertmanager/webhook_token   # docker-compose.yml 이 ALERT_WEBHOOK_TOKEN 으로 생성

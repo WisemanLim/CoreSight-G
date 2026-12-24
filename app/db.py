@@ -1,8 +1,8 @@
 """DB 초기화·마이그레이션·시드 헬퍼."""
 import logging
 
-from app.core.config import settings
-from app.core.security import hash_password
+from app.core.config import check_default_admin, settings
+from app.core.security import hash_password, load_revoked
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -85,6 +85,22 @@ async def execute_insert(sql: str, params: tuple = ()) -> int:
         return row[0] if row else 0
 
 
+async def save_revoked_token(jti: str, expires_at: int) -> None:
+    """로그아웃 토큰 저장 — 재시작 후에도 폐기 상태 유지."""
+    await execute_write(
+        f"INSERT INTO tbl_revoked_tokens (jti, expires_at) VALUES ({_PH},{_PH}) ON CONFLICT(jti) DO NOTHING",
+        (jti, expires_at),
+    )
+
+
+async def _restore_revoked_tokens() -> None:
+    import time
+    now = int(time.time())
+    await execute_write(f"DELETE FROM tbl_revoked_tokens WHERE expires_at < {_PH}", (now,))
+    rows = await fetch_all("SELECT jti, expires_at FROM tbl_revoked_tokens")
+    load_revoked([(r["jti"], r["expires_at"]) for r in rows])
+
+
 async def run_migrations() -> None:
     """SQL 파일 순차 실행 (idempotent — IF NOT EXISTS 전제)."""
     import glob
@@ -111,6 +127,7 @@ async def run_migrations() -> None:
                 cur.execute(f.read())
         conn.close()
 
+    await _restore_revoked_tokens()
     logger.info("[db] migrations OK (%d files, %s)", len(sql_files), sql_dir)
 
 
@@ -246,6 +263,7 @@ async def seed_default_admin() -> None:
         return
     row = await fetch_one("SELECT COUNT(*) as cnt FROM tbl_users")
     if row and row["cnt"] == 0:
+        check_default_admin(settings)
         await execute_write(
             f"INSERT INTO tbl_users (user_id, username, password, role) VALUES ({_PH},{_PH},{_PH},{_PH})",
             (

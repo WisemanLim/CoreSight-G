@@ -228,8 +228,8 @@ async def test_t14_setup_supervisor_duplicate_409(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_t15_setup_llm_provider_idempotent(client: AsyncClient):
-    """T15: PUT /api/setup/llm-provider 인증 불필요, 멱등."""
+async def test_t15_setup_llm_provider_idempotent(client: AsyncClient, sup_token: str):
+    """T15: PUT /api/setup/llm-provider supervisor 토큰, 멱등."""
     resp = await client.put(
         "/api/setup/llm-provider",
         json={
@@ -239,22 +239,23 @@ async def test_t15_setup_llm_provider_idempotent(client: AsyncClient):
             "ollama_model": "llama3.2",
             "fallback_enabled": True,
         },
+        headers={"Authorization": f"Bearer {sup_token}"},
     )
     assert resp.status_code == 200
 
 
 @pytest.mark.asyncio
-async def test_t16_setup_complete_idempotent(client: AsyncClient):
+async def test_t16_setup_complete_idempotent(client: AsyncClient, sup_token: str):
     """T16: POST /api/setup/complete 멱등."""
-    resp = await client.post("/api/setup/complete")
+    resp = await client.post("/api/setup/complete", headers={"Authorization": f"Bearer {sup_token}"})
     assert resp.status_code == 200
     assert resp.json()["setup_completed"] is True
 
 
 @pytest.mark.asyncio
-async def test_t17_setup_status_after_complete(client: AsyncClient):
+async def test_t17_setup_status_after_complete(client: AsyncClient, sup_token: str):
     """T17: 완료 후 status → completed=true."""
-    await client.post("/api/setup/complete")
+    await client.post("/api/setup/complete", headers={"Authorization": f"Bearer {sup_token}"})
     resp = await client.get("/api/setup/status")
     assert resp.status_code == 200
     data = resp.json()

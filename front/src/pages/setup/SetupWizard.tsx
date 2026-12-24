@@ -10,6 +10,7 @@ import {
   completeSetup,
 } from "../../api/setup";
 import { login, getTotpQrWithToken, enableTotpWithToken } from "../../api/auth";
+import { isAuthenticated } from "../../store/auth";
 
 type Step = "welcome" | "supervisor" | "totp" | "llm" | "admin" | "user" | "done";
 
@@ -112,7 +113,11 @@ export default function SetupWizard() {
     getSetupStatus()
       .then((status) => {
         if (status.completed) navigate("/login", { replace: true });
-        else if (status.has_supervisor) setStep("llm");
+        else if (status.has_supervisor) {
+          // 이후 단계는 관리자 토큰이 필요 — 로그인 후 /setup 으로 돌아와 이어서 진행
+          if (isAuthenticated()) setStep("llm");
+          else navigate("/login", { replace: true });
+        }
       })
       .catch(() => {})
       .finally(() => setChecking(false));
@@ -171,7 +176,7 @@ export default function SetupWizard() {
 
   async function handleComplete() {
     setLoading(true);
-    try { await completeSetup(); } catch { /* ignore */ } finally {
+    try { await completeSetup(wizardToken); } catch { /* ignore */ } finally {
       navigate("/login", { replace: true });
     }
   }
@@ -309,7 +314,7 @@ export default function SetupWizard() {
         {/* LLM Provider */}
         {step === "llm" && (
           <form
-            onSubmit={(e) => { e.preventDefault(); submit(() => saveLlmProvider(llm), "admin"); }}
+            onSubmit={(e) => { e.preventDefault(); submit(() => saveLlmProvider(wizardToken, llm), "admin"); }}
             className="space-y-4"
           >
             <p className="text-sm text-gray-500 mb-2">LLM Provider를 설정합니다. (기본값: Ollama 로컬)</p>
@@ -347,7 +352,7 @@ export default function SetupWizard() {
           <div className="space-y-4">
             <p className="text-sm text-gray-500">관리자(Admin) 계정을 추가합니다. 이 단계는 건너뛸 수 있습니다.</p>
             <form
-              onSubmit={(e) => { e.preventDefault(); submit(() => createAdmin(adm), "user"); }}
+              onSubmit={(e) => { e.preventDefault(); submit(() => createAdmin(wizardToken, adm), "user"); }}
               className="space-y-3"
             >
               <Field label="아이디" value={adm.user_id} onChange={(v) => setAdm((p) => ({ ...p, user_id: v }))} />
@@ -369,7 +374,7 @@ export default function SetupWizard() {
           <div className="space-y-4">
             <p className="text-sm text-gray-500">일반 사용자 계정을 추가합니다. 이 단계는 건너뛸 수 있습니다.</p>
             <form
-              onSubmit={(e) => { e.preventDefault(); submit(() => createUser(usr), "done"); }}
+              onSubmit={(e) => { e.preventDefault(); submit(() => createUser(wizardToken, usr), "done"); }}
               className="space-y-3"
             >
               <Field label="아이디" value={usr.user_id} onChange={(v) => setUsr((p) => ({ ...p, user_id: v }))} />

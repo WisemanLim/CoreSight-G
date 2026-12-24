@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.config import settings as _settings
+from app.core.config import _DEV_ENVS, settings as _settings
 from app.core.security import hash_password
 from app.db import execute_write, fetch_one, run_migrations, apply_column_migrations
 
@@ -38,6 +38,11 @@ TEST_USERS = [
     ("test-admin","테스트관리자",  "Admin123!", "admin"),
     ("test-user", "테스트사용자",  "User123!",  "user"),
 ]
+
+
+def _with_test_users() -> bool:
+    """비밀번호가 공개된 테스트 계정은 local/dev 에서만 — 그 외는 SEED_TEST_USERS=1 로 명시한 경우만."""
+    return _settings.env.strip().lower() in _DEV_ENVS or os.getenv("SEED_TEST_USERS") == "1"
 
 
 async def main() -> None:
@@ -63,6 +68,9 @@ async def main() -> None:
         print(f"[seed] agent_config: {agent_key}")
 
     # tbl_users
+    if not _with_test_users():
+        print(f"\n[seed] 완료! (ENV={_settings.env} — 테스트 계정은 만들지 않음, 필요 시 SEED_TEST_USERS=1)")
+        return
     for user_id, username, password, role in TEST_USERS:
         row = await fetch_one("SELECT 1 FROM tbl_users WHERE user_id=?", (user_id,))
         if row:

@@ -5,6 +5,7 @@
 """
 import json
 import logging
+import secrets
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -33,7 +34,8 @@ async def _forward_external(payload: dict) -> None:
 async def alertmanager_webhook(payload: dict, authorization: str = Header(default="")):
     """Alertmanager webhook 수신 — Bearer 토큰 검증 후 알람 이력 저장."""
     token = authorization.removeprefix("Bearer ").strip()
-    if token != settings.alert_webhook_token:
+    expected = settings.alert_webhook_token
+    if not expected or not secrets.compare_digest(token.encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="invalid webhook token")
 
     alerts = payload.get("alerts", [])

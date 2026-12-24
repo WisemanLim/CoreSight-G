@@ -1,15 +1,18 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 WORKDIR /app
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv==0.14.0
 
-# 필요한 파일만 복사 (단일 Agent 독립 실행)
-COPY pyproject.toml ./
-RUN uv sync || true
-COPY app/agents/ ./app/agents/
-COPY app/tools/ ./app/tools/
-COPY app/services/ ./app/services/
-COPY app/core/ ./app/core/
-COPY standalone/standalone_app.py ./
+# --no-install-project: 프로젝트 wheel 빌드(hatchling PyPI fetch) 제거 — 오프라인 빌드/기동 보장
+RUN useradd -m -u 1000 app && chown app /app
+USER app
+COPY --chown=app pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+# standalone_app 은 app.routers(a2a/mcp) → app.db(마이그레이션, sql/) 전체를 사용한다
+COPY --chown=app app/ ./app/
+COPY --chown=app sql/ ./sql/
+COPY --chown=app standalone/ ./standalone/
+COPY --chown=app addon-agents/ ./addon-agents/
 
 ARG AGENT_KEY=example
 ARG AGENT_PORT=8001
@@ -18,4 +21,5 @@ ENV AGENT_STANDALONE=true \
     AGENT_PORT=${AGENT_PORT}
 
 EXPOSE ${AGENT_PORT}
-CMD ["sh", "-c", "uv run uvicorn standalone_app:app --host 0.0.0.0 --port ${AGENT_PORT}"]
+# --no-sync: 런타임 재-resolve 방지 (오프라인 startup 보장)
+CMD ["sh", "-c", "uv run --no-sync uvicorn standalone.standalone_app:app --host 0.0.0.0 --port ${AGENT_PORT:-8001}"]

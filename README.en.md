@@ -47,11 +47,11 @@ Based on `Wise-MultiAIAgent-Template`.
 | log-generator | `python:3.12-alpine` | — | `scripts/mock_log_generator.py` (local dev syslog/dmesg/BMC logs) |
 | jaeger | `jaegertracing/all-in-one:1.62.0` | 16686 UI / 4318 OTLP | Trace collection/query. Instrumentation: `OTEL_ENABLED=true` (`app/core/tracing.py`) |
 
-- **Webhook token**: `credentials` in `deploy/alertmanager/alertmanager.yml` must match
-  `ALERT_WEBHOOK_TOKEN` in `.env.*` (default `coresight-webhook-token`; change in production).
+- **Webhook token**: `ALERT_WEBHOOK_TOKEN` in `.env.*` feeds both the backend and Alertmanager
+  (injected via compose `configs`, Docker Compose 2.23.1+). The default `coresight-webhook-token` only starts with `ENV=local`/`dev`.
 - **local mode**: Alertmanager container reaches the host pm2 backend via `host.docker.internal`
   (`extra_hosts` already set). For dev+ (api in Docker), switch the url to `http://api:8000/api/alerts/webhook`.
-- **Anomaly scenario**: `MOCK_ANOMALY=1 docker compose --env-file .env.local up -d --force-recreate gpu-mock-exporter`
+- **Anomaly scenario**: `MOCK_ANOMALY=1 ENV=local docker compose --env-file .env.local up -d --force-recreate gpu-mock-exporter`
   → fires GPU3 overheat/XID/ECC/RAID alerts.
 - **Production**: remove `gpu-mock-exporter` and register real DCGM Exporter (9400) /
   node_exporter / ipmi_exporter as scrape targets in `deploy/prometheus/prometheus.yml`.
@@ -332,9 +332,10 @@ See [`.docs/guides/02-development.md`](.docs/guides/02-development.md) for detai
 | `/api/settings/{key}` | PUT | Update setting | admin+ |
 | `/api/settings/test-llm` | POST | LLM connection test | Bearer |
 | `/api/setup/status` | GET | Setup Wizard status | None |
-| `/api/setup/supervisor` | POST | Create first supervisor | None |
-| `/api/setup/llm-provider` | PUT | Save LLM settings | None |
-| `/api/setup/complete` | POST | Mark setup done | None |
+| `/api/setup/supervisor` | POST | Create first supervisor | None (first run only) |
+| `/api/setup/llm-provider` | PUT | Save LLM settings | admin+ |
+| `/api/setup/admin` · `/api/setup/user` | POST | Add accounts (optional step) | admin+ |
+| `/api/setup/complete` | POST | Mark setup done | admin+ |
 | `/api/agent-config/` | GET | List agent configs | Bearer |
 | `/api/agent-config/{key}` | GET/PATCH | Get/update agent config | Bearer/admin+ |
 | `/api/addon-agents/` | GET | List addons | Bearer |
@@ -349,9 +350,9 @@ See [`.docs/guides/02-development.md`](.docs/guides/02-development.md) for detai
 | `/api/addon-agents/guide` | GET | Addon dev guide (README.md) | Bearer |
 | `/api/addon/{key}/*` | ANY | Dynamic addon routes (active only) | Bearer |
 | `/mcp` | POST | MCP JSON-RPC 2.0 (global) | Bearer |
-| `/mcp/guide` | GET | MCP guide + client config snippets | None |
+| `/mcp/guide` | GET | MCP guide + client config snippets | Bearer |
 | `/mcp/{agent_key}` | POST | MCP JSON-RPC 2.0 (per-agent) | Bearer |
-| `/mcp/{agent_key}/guide` | GET | Per-agent MCP guide | None |
+| `/mcp/{agent_key}/guide` | GET | Per-agent MCP guide | Bearer |
 | `/api/mcp-configs/` | GET | List MCP configs | Bearer |
 | `/api/mcp-configs/{key}` | GET | Get MCP config | Bearer |
 | `/api/mcp-configs/{key}` | PUT | Register/update MCP config (upsert) | admin+ |
@@ -517,7 +518,7 @@ curl http://localhost:8100/api/mcp-configs/{agent_key}/status \
   -H "Authorization: Bearer $TOKEN"
 
 # Per-agent MCP guide (status, tool list, client config snippets)
-curl http://localhost:8100/mcp/{agent_key}/guide
+curl http://localhost:8100/mcp/{agent_key}/guide -H "Authorization: Bearer $TOKEN"
 
 # MCP → list tools
 curl -X POST http://localhost:8100/mcp/{agent_key} \
@@ -533,7 +534,7 @@ curl -X POST http://localhost:8100/mcp/{agent_key} \
   "mcpServers": {
     "{agent_key}": {
       "command": "npx",
-      "args": ["mcp-remote", "http://localhost:8100/mcp/{agent_key}"]
+      "args": ["mcp-remote", "http://localhost:8100/mcp/{agent_key}", "--header", "Authorization: Bearer <TOKEN>"]
     }
   }
 }
@@ -555,8 +556,14 @@ All active non-required agents (builtin toggle + Addon) show MCP sub-features:
 | `ORCHESTRATOR_MODEL` | `claude-sonnet-4-6` | Orchestrator LLM |
 | `DOMAIN_AGENT_MODEL` | `claude-haiku-4-5-20251001` | Domain Agent LLM |
 | `OLLAMA_MODEL` | `llama3.2` | Ollama fallback model |
-| `JWT_SECRET_KEY` | `change-me` | JWT signing key (change in production) |
+| `JWT_SECRET_KEY` | `change-me-in-production` | JWT signing key — with a placeholder value the app refuses to start unless `ENV` is `local`/`dev` |
 | `MCP_HOST` | _(auto)_ | MCP URL host IP/domain (required in Docker environments) |
+
+- `DEFAULT_ADMIN_PASSWORD`: unless `ENV` is `local`/`dev`, the app refuses to create the admin account with the example value and does not start (no effect once the account exists)
+- `POSTGRES_PASSWORD`: required for compose. Staging/prod start-up rejects empty, `app` and `CHANGE_ME` values (`scripts/check_prod_env.sh`)
+- `LOGIN_MAX_FAILURES` (10) / `LOGIN_FAILURE_WINDOW_SEC` (300): more failed logins than this from the same IP + account return 429
+- `BIND_HOST` (127.0.0.1): host address for infrastructure ports (DB, Redis, ...). Change it if other machines must connect
+- Running `docker compose` directly needs `ENV=<env>` (`make` targets set it)
 
 See `.env.example` for full list.
 

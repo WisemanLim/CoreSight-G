@@ -8,9 +8,13 @@ F23 추가:
 - POST /{key}/heartbeat — Heartbeat 갱신
 - GET  /{key}/health — 실시간 헬스 상태
 """
+import asyncio
+import ipaddress
 import json
+import socket
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -51,6 +55,34 @@ class CapabilitySearch(BaseModel):
 
 
 # ── 유틸 ──────────────────────────────────────────────────────────────────────
+
+def _check_agent_url(url: str, resolve: bool = False) -> None:
+    """http(s) 만 허용하고 링크로컬(클라우드 메타데이터 169.254.169.254 등)은 차단.
+
+    사내망·localhost Agent 등록은 정상 용도이므로 사설 IP 는 허용한다.
+    """
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        host, port = None, None
+    if not host or parts.scheme not in ("http", "https"):
+        raise HTTPException(400, "Agent URL 은 http(s) 주소여야 합니다")
+    addrs = [host]
+    if resolve:
+        try:
+            addrs = [str(i[4][0]) for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+        except OSError:
+            return  # 해석 실패는 호출부의 연결 오류로 보고된다
+    for addr in addrs:
+        try:
+            ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            continue
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.is_link_local:
+            raise HTTPException(400, "링크로컬 주소는 Agent URL 로 사용할 수 없습니다")
+
 
 def _make_agent_card(row: dict) -> dict:
     """DB 행에서 표준 Agent Card 딕셔너리 생성."""
@@ -108,6 +140,9 @@ async def register_agent(
     body: RegistryCreate,
     user: dict = Depends(require_role("supervisor", "admin")),
 ):
+    for url in (body.agent_card_url, body.mcp_endpoint):
+        if url:
+            _check_agent_url(url)
     existing = await fetch_one(
         f"SELECT agent_key FROM tbl_agent_registry WHERE agent_key = {_PH}", (body.agent_key,)
     )
@@ -165,6 +200,7 @@ async def ping_agent(
     target_url = row.get("agent_card_url") or row.get("mcp_endpoint") or ""
     if not target_url:
         return {"ok": False, "latency_ms": 0, "error": "No URL configured"}
+    await asyncio.to_thread(_check_agent_url, target_url, True)
 
     start = time.monotonic()
     headers = {}

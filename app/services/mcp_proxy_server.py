@@ -12,6 +12,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from app.core.security import JWTError, verify_token
+
 logger = logging.getLogger("uvicorn.error")
 
 # {agent_key: (uvicorn.Server, asyncio.Task)}
@@ -20,6 +22,18 @@ _servers: dict[str, tuple[uvicorn.Server, asyncio.Task]] = {}
 
 def _make_agent_app(agent_key: str) -> Starlette:
     async def mcp_handler(request: Request):
+        # 엔드포인트 함수를 직접 호출하므로 FastAPI 인증 의존성이 실행되지 않음 — 여기서 검증
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        try:
+            if scheme.lower() != "bearer":
+                raise JWTError("Bearer token required")
+            verify_token(token.strip())
+        except JWTError:
+            return JSONResponse(
+                {"detail": "Invalid or expired token"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         try:
             body = await request.json()
         except Exception:

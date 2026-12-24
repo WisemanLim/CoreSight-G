@@ -305,7 +305,8 @@ On app restart: addon_agent_loader._load_all_from_disk()
 | Security | Uploaded Python files are executed on the server — protect with supervisor/admin access |
 | Router removal | Fully removing a router requires an **app restart** after deletion |
 | Frontend rebuild | If `-front.tsx` is included, run `npm run build` + restart server |
-| File size | Zip files should be under 10MB |
+| File size | zip max 10MB, 50MB uncompressed total, 200 entries |
+| File name | Starts with a letter; letters, digits, `_`, `-` only (`..`, absolute paths and symlink entries are rejected) |
 | Builtin agents | `deployed/board/` can be edited directly (tracked in git) |
 
 ---

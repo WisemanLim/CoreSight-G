@@ -305,7 +305,8 @@ addon-agents/deployed/{agent_key}/ 에 파일 저장
 | 보안 | 업로드된 Python 파일은 서버에서 실행됨 — supervisor/admin 권한 보호 필수 |
 | 라우터 제거 | Agent 삭제 후 라우터 완전 제거는 **앱 재시작** 필요 |
 | 프론트 반영 | `-front.tsx` 포함 시 `npm run build` + 서버 재시작 필요 |
-| 파일 크기 | zip 최대 10MB |
+| 파일 크기 | zip 최대 10MB, 압축 해제 총량 50MB, 항목 200개 |
+| 파일명 | 영문자로 시작, 영문·숫자·`_`·`-` 만 허용 (`..`·절대 경로·심볼릭 링크 항목은 거부) |
 | 내장 에이전트 | `deployed/board/` 은 직접 수정 가능 (git 추적됨) |
 
 ---

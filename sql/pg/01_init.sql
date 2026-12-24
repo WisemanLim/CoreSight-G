@@ -127,3 +127,9 @@ CREATE TABLE IF NOT EXISTS tbl_alert_history (
     payload     TEXT,
     received_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 로그아웃된 JWT (만료 전까지 보관)
+CREATE TABLE IF NOT EXISTS tbl_revoked_tokens (
+    jti        VARCHAR(64) PRIMARY KEY,
+    expires_at BIGINT      NOT NULL
+);

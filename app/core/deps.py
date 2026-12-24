@@ -1,9 +1,8 @@
 """FastAPI 의존성 — JWT 인증·RBAC."""
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError
 
-from app.core.security import verify_token
+from app.core.security import JWTError, verify_token
 
 _bearer = HTTPBearer()
 

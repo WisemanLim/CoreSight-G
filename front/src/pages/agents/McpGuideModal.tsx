@@ -103,18 +103,19 @@ export default function McpGuideModal({ agentKey, agentName, onClose }: Props) {
     }
   })();
 
+  const authHeader = "Bearer <TOKEN>";
   const claudeConfig = JSON.stringify(
-    { mcpServers: { [slug]: { command: "npx", args: ["mcp-remote", proxyUrl] } } },
+    { mcpServers: { [slug]: { command: "npx", args: ["mcp-remote", proxyUrl, "--header", `Authorization: ${authHeader}`] } } },
     null,
     2,
   );
   const cursorConfig = JSON.stringify(
-    { mcpServers: { [slug]: { url: proxyUrl } } },
+    { mcpServers: { [slug]: { url: proxyUrl, headers: { Authorization: authHeader } } } },
     null,
     2,
   );
   const vscodeConfig = JSON.stringify(
-    { name: slug, transport: { type: "http", url: proxyUrl } },
+    { name: slug, transport: { type: "http", url: proxyUrl, headers: { Authorization: authHeader } } },
     null,
     2,
   );
@@ -238,7 +239,7 @@ export default function McpGuideModal({ agentKey, agentName, onClose }: Props) {
 
               <p className="text-xs text-gray-400 dark:text-gray-500">
                 MCP 서버 = <code>{proxyUrl}</code> (FastAPI 내장). 별도 프록시 프로세스 불필요.
-                인증 필요 시 커스텀 인자(수정 버튼)에서 <code>--header:Authorization:Bearer ...</code> 추가.
+                Bearer 인증 필수 — <code>&lt;TOKEN&gt;</code> 을 로그인 API(<code>/api/auth/login</code>)로 발급한 토큰으로 교체하세요.
               </p>
             </>
           )}

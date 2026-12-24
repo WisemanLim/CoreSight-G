@@ -40,6 +40,8 @@ def _kill_port(port: int) -> None:
         except (FileNotFoundError, ValueError):
             pass
     for pid in pids:
+        if pid == os.getpid():  # 내장 프록시는 이 프로세스가 소유 — mcp_proxy_server.stop() 으로 종료
+            continue
         try:
             os.kill(pid, signal.SIGTERM)
             logger.info("[mcp] killed pid=%d on port %d", pid, port)
@@ -134,7 +136,9 @@ async def upsert_mcp_config(
                 break
 
     # 포트 변경 또는 비활성화 → 구 포트 프로세스 종료
+    from app.services import mcp_proxy_server
     if old_port and (old_port != new_port or not body.is_enabled):
+        await mcp_proxy_server.stop(agent_key)
         _kill_port(old_port)
 
     if existing:
@@ -148,7 +152,6 @@ async def upsert_mcp_config(
             (agent_key, new_port, extra_json, int(body.is_enabled)),
         )
 
-    from app.services import mcp_proxy_server
     if not body.is_enabled:
         await mcp_proxy_server.stop(agent_key)
     elif new_port:
@@ -172,6 +175,8 @@ async def delete_mcp_config(
     )
     if not row:
         raise HTTPException(status_code=404, detail="MCP 설정 없음")
+    from app.services import mcp_proxy_server
+    await mcp_proxy_server.stop(agent_key)
     if row.get("port"):
         _kill_port(int(row["port"]))
     await execute_write(

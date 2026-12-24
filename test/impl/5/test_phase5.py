@@ -65,9 +65,9 @@ def _mcp(method: str, params: dict | None = None, id_: int = 1) -> dict:
 # ── MCP tests ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_t1_mcp_initialize(client: AsyncClient):
+async def test_t1_mcp_initialize(client: AsyncClient, token: str):
     """T1: MCP initialize → protocolVersion + capabilities."""
-    resp = await client.post("/mcp", json=_mcp("initialize"))
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("initialize"))
     assert resp.status_code == 200
     result = resp.json()["result"]
     assert result["protocolVersion"] == "2025-11-05"
@@ -76,9 +76,9 @@ async def test_t1_mcp_initialize(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_t2_mcp_tools_list(client: AsyncClient):
+async def test_t2_mcp_tools_list(client: AsyncClient, token: str):
     """T2: tools/list → ExampleAgent 도구 목록."""
-    resp = await client.post("/mcp", json=_mcp("tools/list"))
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("tools/list"))
     assert resp.status_code == 200
     tools = resp.json()["result"]["tools"]
     assert isinstance(tools, list)
@@ -88,9 +88,9 @@ async def test_t2_mcp_tools_list(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_t3_mcp_tools_call(client: AsyncClient):
+async def test_t3_mcp_tools_call(client: AsyncClient, token: str):
     """T3: tools/call → content[0].type = text."""
-    resp = await client.post("/mcp", json=_mcp(
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp(
         "tools/call",
         {"name": "get_example_data", "arguments": {"query": "test"}}
     ))
@@ -102,9 +102,9 @@ async def test_t3_mcp_tools_call(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_t4_mcp_tools_call_unknown(client: AsyncClient):
+async def test_t4_mcp_tools_call_unknown(client: AsyncClient, token: str):
     """T4: 존재하지 않는 tool → error.code = -32602."""
-    resp = await client.post("/mcp", json=_mcp(
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp(
         "tools/call", {"name": "nonexistent_tool", "arguments": {}}
     ))
     assert resp.status_code == 200
@@ -112,39 +112,39 @@ async def test_t4_mcp_tools_call_unknown(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_t5_mcp_resources_list(client: AsyncClient):
+async def test_t5_mcp_resources_list(client: AsyncClient, token: str):
     """T5: resources/list → domain://context 리소스."""
-    resp = await client.post("/mcp", json=_mcp("resources/list"))
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("resources/list"))
     assert resp.status_code == 200
     resources = resp.json()["result"]["resources"]
     assert any(r["uri"] == "domain://context" for r in resources)
 
 
 @pytest.mark.asyncio
-async def test_t6_mcp_resources_read(client: AsyncClient):
+async def test_t6_mcp_resources_read(client: AsyncClient, token: str):
     """T6: resources/read domain://context → contents[0].uri 일치."""
-    resp = await client.post("/mcp", json=_mcp("resources/read", {"uri": "domain://context"}))
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("resources/read", {"uri": "domain://context"}))
     assert resp.status_code == 200
     contents = resp.json()["result"]["contents"]
     assert contents[0]["uri"] == "domain://context"
 
 
 @pytest.mark.asyncio
-async def test_t7_mcp_prompts(client: AsyncClient):
+async def test_t7_mcp_prompts(client: AsyncClient, token: str):
     """T7: prompts/list + prompts/get → system prompt 반환."""
-    resp_list = await client.post("/mcp", json=_mcp("prompts/list"))
+    resp_list = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("prompts/list"))
     prompts = resp_list.json()["result"]["prompts"]
     assert any(p["name"] == "system" for p in prompts)
 
-    resp_get = await client.post("/mcp", json=_mcp("prompts/get", {"name": "system"}))
+    resp_get = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("prompts/get", {"name": "system"}))
     messages = resp_get.json()["result"]["messages"]
     assert messages[0]["role"] == "user"
 
 
 @pytest.mark.asyncio
-async def test_t8_mcp_unknown_method(client: AsyncClient):
+async def test_t8_mcp_unknown_method(client: AsyncClient, token: str):
     """T8: 존재하지 않는 method → error.code = -32601."""
-    resp = await client.post("/mcp", json=_mcp("nonexistent/method"))
+    resp = await client.post("/mcp", headers={"Authorization": f"Bearer {token}"}, json=_mcp("nonexistent/method"))
     assert resp.status_code == 200
     assert resp.json()["error"]["code"] == -32601
 

@@ -1,4 +1,3 @@
-import axios from "axios";
 import client from "./client";
 
 export interface AddonAgent {
@@ -124,6 +123,6 @@ export interface McpGuide {
 }
 
 export async function getMcpAgentGuide(agentKey: string): Promise<McpGuide> {
-  const { data } = await axios.get<McpGuide>(`/mcp/${agentKey}/guide`);
+  const { data } = await client.get<McpGuide>(`/mcp/${agentKey}/guide`, { baseURL: "/" });
   return data;
 }

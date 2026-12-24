@@ -177,11 +177,12 @@ async def test_mcp_status_red_no_config(client: AsyncClient, token: str):
 
 @pytest.mark.asyncio
 async def test_mcp_status_red_no_port(client: AsyncClient, token: str):
-    """port=null로 저장해도 red여야 한다 (green 오표시 버그 수정)."""
-    await client.put(
-        "/api/mcp-configs/board",
-        json={"port": None, "is_enabled": True},
-        headers={"Authorization": f"Bearer {token}"},
+    """DB port 가 NULL 이면 red여야 한다 (green 오표시 버그 수정)."""
+    # PUT port=null 은 포트를 자동할당하므로 NULL 행은 직접 삽입
+    from app.db import _PH, execute_write
+    await execute_write(
+        f"INSERT INTO tbl_mcp_configs (agent_key, port, extra_args, is_enabled) VALUES ({_PH},NULL,'[]',1)",
+        ("board",),
     )
     resp = await client.get(
         "/api/mcp-configs/board/status",
@@ -231,7 +232,7 @@ async def test_mcp_guide_proxy_port(client: AsyncClient, token: str):
         json={"port": 20001},
         headers={"Authorization": f"Bearer {token}"},
     )
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["proxy_port"] == 20001
@@ -242,9 +243,9 @@ async def test_mcp_guide_proxy_port(client: AsyncClient, token: str):
 # ── TC-6-10: guide — proxy_port 미설정 시 자동 할당 ─────────────────────────────
 
 @pytest.mark.asyncio
-async def test_mcp_guide_no_proxy_port(client: AsyncClient):
+async def test_mcp_guide_no_proxy_port(client: AsyncClient, token: str):
     """proxy_port 미설정 시 guide가 20000-59999 범위 port 자동 할당 후 proxy URL 반환."""
-    resp = await client.get("/mcp/board/guide")
+    resp = await client.get("/mcp/board/guide", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["proxy_port"] is not None
